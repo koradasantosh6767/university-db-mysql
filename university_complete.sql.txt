@@ -1,0 +1,786 @@
+-- ============================================================
+--   PROJECT: University / College Management System
+--   Database: MySQL
+--   Concepts: Normalization (1NF, 2NF, 3NF), PK, FK,
+--             Constraints, Relationships, CRUD Operations
+-- ============================================================
+
+-- ─────────────────────────────────────────
+--  NORMALIZATION EXPLANATION (as comments)
+-- ─────────────────────────────────────────
+--
+--  BEFORE Normalization (Unnormalized / 0NF):
+--  One big table like:
+--  student_name | courses         | professor      | dept      | dept_hod
+--  Ravi Kumar   | Math, Physics   | Dr. Sharma     | Science   | Dr. Mehta
+--  ↑ Multi-valued columns, repeated data = BAD
+--
+--  1NF → Each column has ONE atomic value. No repeating groups.
+--         Example: Split "Math, Physics" into separate enrollment rows.
+--
+--  2NF → No PARTIAL dependency on composite key.
+--         Example: student_name depends only on student_id,
+--         not on (student_id + course_id) together → move to students table.
+--
+--  3NF → No TRANSITIVE dependency (non-key → non-key).
+--         Example: dept_hod depends on dept_name, not on professor_id
+--         → move to departments table.
+--
+--  RESULT: 7 clean, normalized tables below ↓
+-- ============================================================
+
+
+-- ─────────────────────────────────────────
+--  STEP 1: CREATE DATABASE
+-- ─────────────────────────────────────────
+CREATE DATABASE IF NOT EXISTS university_db;
+USE university_db;
+
+
+-- ─────────────────────────────────────────
+--  STEP 2: SCHEMA DESIGN – CREATE TABLES
+-- ─────────────────────────────────────────
+
+-- TABLE 1: departments
+-- Eliminates transitive dependency (3NF): HOD info belongs here, not in professors
+CREATE TABLE departments (
+    dept_id      INT          AUTO_INCREMENT PRIMARY KEY,
+    dept_name    VARCHAR(100) NOT NULL UNIQUE,
+    hod_name     VARCHAR(100),                          -- Head of Department
+    building     VARCHAR(50),
+    established  YEAR
+);
+
+-- TABLE 2: professors
+-- Separated from courses to avoid partial dependency (2NF)
+CREATE TABLE professors (
+    professor_id   INT          AUTO_INCREMENT PRIMARY KEY,
+    first_name     VARCHAR(50)  NOT NULL,
+    last_name      VARCHAR(50)  NOT NULL,
+    email          VARCHAR(100) NOT NULL UNIQUE,
+    phone          VARCHAR(15),
+    qualification  VARCHAR(100),
+    dept_id        INT          NOT NULL,
+    salary         DECIMAL(10,2) DEFAULT 50000.00,
+    CONSTRAINT fk_prof_dept FOREIGN KEY (dept_id) REFERENCES departments(dept_id) ON DELETE RESTRICT
+);
+
+-- TABLE 3: students
+-- 1NF: each column is atomic. No course lists stored here.
+CREATE TABLE students (
+    student_id    INT           AUTO_INCREMENT PRIMARY KEY,
+    first_name    VARCHAR(50)   NOT NULL,
+    last_name     VARCHAR(50)   NOT NULL,
+    email         VARCHAR(100)  NOT NULL UNIQUE,
+    phone         VARCHAR(15),
+    dob           DATE,
+    gender        ENUM('Male','Female','Other'),
+    dept_id       INT           NOT NULL,
+    year_of_study TINYINT       CHECK (year_of_study BETWEEN 1 AND 5),
+    admission_date DATE         DEFAULT (CURRENT_DATE),
+    status        ENUM('active','graduated','dropout') DEFAULT 'active',
+    CONSTRAINT fk_student_dept FOREIGN KEY (dept_id) REFERENCES departments(dept_id) ON DELETE RESTRICT
+);
+
+-- TABLE 4: courses
+-- Normalized: course details stored once, not repeated per student
+CREATE TABLE courses (
+    course_id    INT           AUTO_INCREMENT PRIMARY KEY,
+    course_code  VARCHAR(20)   NOT NULL UNIQUE,
+    course_name  VARCHAR(150)  NOT NULL,
+    credits      TINYINT       NOT NULL CHECK (credits BETWEEN 1 AND 6),
+    dept_id      INT           NOT NULL,
+    professor_id INT           NOT NULL,
+    semester     TINYINT       CHECK (semester BETWEEN 1 AND 10),
+    CONSTRAINT fk_course_dept FOREIGN KEY (dept_id)      REFERENCES departments(dept_id) ON DELETE RESTRICT,
+    CONSTRAINT fk_course_prof FOREIGN KEY (professor_id) REFERENCES professors(professor_id) ON DELETE RESTRICT
+);
+
+-- TABLE 5: enrollments  (Junction: Many-to-Many → students ↔ courses)
+-- Satisfies 2NF: grade depends on BOTH student_id AND course_id together
+CREATE TABLE enrollments (
+    enrollment_id  INT  AUTO_INCREMENT PRIMARY KEY,
+    student_id     INT  NOT NULL,
+    course_id      INT  NOT NULL,
+    enroll_date    DATE DEFAULT (CURRENT_DATE),
+    grade          DECIMAL(4,2) CHECK (grade BETWEEN 0 AND 100),
+    grade_letter   ENUM('O','A+','A','B+','B','C','F') DEFAULT NULL,
+    attendance_pct DECIMAL(5,2) DEFAULT 0.00 CHECK (attendance_pct BETWEEN 0 AND 100),
+    CONSTRAINT fk_enroll_student FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
+    CONSTRAINT fk_enroll_course  FOREIGN KEY (course_id)  REFERENCES courses(course_id)  ON DELETE CASCADE,
+    UNIQUE KEY uq_student_course (student_id, course_id)   -- prevent duplicate enrollment
+);
+
+-- TABLE 6: exams
+CREATE TABLE exams (
+    exam_id      INT           AUTO_INCREMENT PRIMARY KEY,
+    course_id    INT           NOT NULL,
+    exam_type    ENUM('Internal','Midterm','Final') NOT NULL,
+    exam_date    DATE          NOT NULL,
+    max_marks    INT           DEFAULT 100,
+    CONSTRAINT fk_exam_course FOREIGN KEY (course_id) REFERENCES courses(course_id) ON DELETE CASCADE
+);
+
+-- TABLE 7: exam_results  (Junction: students ↔ exams)
+CREATE TABLE exam_results (
+    result_id    INT  AUTO_INCREMENT PRIMARY KEY,
+    exam_id      INT  NOT NULL,
+    student_id   INT  NOT NULL,
+    marks_scored INT  CHECK (marks_scored >= 0),
+    CONSTRAINT fk_result_exam    FOREIGN KEY (exam_id)    REFERENCES exams(exam_id)      ON DELETE CASCADE,
+    CONSTRAINT fk_result_student FOREIGN KEY (student_id) REFERENCES students(student_id) ON DELETE CASCADE,
+    UNIQUE KEY uq_exam_student (exam_id, student_id)
+);
+
+
+-- ─────────────────────────────────────────
+--  STEP 3: INSERT SAMPLE DATA
+-- ─────────────────────────────────────────
+
+-- Departments
+INSERT INTO departments (dept_name, hod_name, building, established) VALUES
+('Computer Science',   'Dr. Anand Mehta',   'Block A', 1990),
+('Electronics',        'Dr. Sunita Rao',    'Block B', 1985),
+('Mechanical',         'Dr. Rajesh Kumar',  'Block C', 1980),
+('Civil Engineering',  'Dr. Priya Iyer',    'Block D', 1975),
+('Mathematics',        'Dr. Kiran Shah',    'Block E', 1970);
+
+-- Professors
+INSERT INTO professors (first_name, last_name, email, phone, qualification, dept_id, salary) VALUES
+('Anand',   'Mehta',   'anand.mehta@univ.edu',   '9001100001', 'PhD Computer Science', 1, 85000.00),
+('Neha',    'Verma',   'neha.verma@univ.edu',    '9001100002', 'M.Tech AI',            1, 72000.00),
+('Sunita',  'Rao',     'sunita.rao@univ.edu',    '9001100003', 'PhD Electronics',      2, 80000.00),
+('Rajesh',  'Kumar',   'rajesh.kumar@univ.edu',  '9001100004', 'PhD Mechanical',       3, 78000.00),
+('Kiran',   'Shah',    'kiran.shah@univ.edu',    '9001100005', 'PhD Mathematics',      5, 70000.00);
+
+-- Students
+INSERT INTO students (first_name, last_name, email, phone, dob, gender, dept_id, year_of_study, admission_date) VALUES
+('Ravi',    'Kumar',    'ravi.k@student.edu',    '9111100001', '2003-05-12', 'Male',   1, 2, '2023-07-01'),
+('Priya',   'Sharma',   'priya.s@student.edu',   '9111100002', '2003-08-22', 'Female', 1, 2, '2023-07-01'),
+('Amit',    'Patel',    'amit.p@student.edu',    '9111100003', '2002-11-05', 'Male',   2, 3, '2022-07-01'),
+('Sneha',   'Reddy',    'sneha.r@student.edu',   '9111100004', '2003-03-17', 'Female', 1, 2, '2023-07-01'),
+('Karan',   'Singh',    'karan.s@student.edu',   '9111100005', '2001-01-30', 'Male',   3, 4, '2021-07-01'),
+('Divya',   'Nair',     'divya.n@student.edu',   '9111100006', '2004-06-14', 'Female', 5, 1, '2024-07-01'),
+('Arjun',   'Menon',    'arjun.m@student.edu',   '9111100007', '2003-09-09', 'Male',   2, 2, '2023-07-01'),
+('Pooja',   'Gupta',    'pooja.g@student.edu',   '9111100008', '2002-12-25', 'Female', 1, 3, '2022-07-01');
+
+-- Courses
+INSERT INTO courses (course_code, course_name, credits, dept_id, professor_id, semester) VALUES
+('CS101', 'Introduction to Programming',  4, 1, 1, 1),
+('CS201', 'Data Structures & Algorithms', 4, 1, 2, 3),
+('CS301', 'Database Management Systems',  3, 1, 1, 5),
+('EC101', 'Basic Electronics',            3, 2, 3, 1),
+('ME201', 'Thermodynamics',               4, 3, 4, 3),
+('MA101', 'Engineering Mathematics',      4, 5, 5, 1),
+('CS401', 'Machine Learning',             3, 1, 2, 7),
+('EC301', 'Microprocessors',              3, 2, 3, 5);
+
+-- Enrollments
+INSERT INTO enrollments (student_id, course_id, enroll_date, grade, grade_letter, attendance_pct) VALUES
+(1, 1, '2023-07-10', 88.00, 'A+', 92.00),
+(1, 2, '2023-07-10', 75.00, 'B+', 88.00),
+(1, 6, '2023-07-10', 91.00, 'O',  95.00),
+(2, 1, '2023-07-10', 95.00, 'O',  98.00),
+(2, 2, '2023-07-10', 82.00, 'A',  90.00),
+(2, 6, '2023-07-10', 78.00, 'B+', 85.00),
+(3, 4, '2022-07-10', 70.00, 'B',  80.00),
+(3, 8, '2022-07-10', 65.00, 'B',  75.00),
+(4, 1, '2023-07-10', 55.00, 'C',  70.00),
+(4, 6, '2023-07-10', 40.00, 'F',  60.00),
+(5, 5, '2021-07-10', 88.00, 'A+', 91.00),
+(6, 6, '2024-07-10', 72.00, 'B+', 83.00),
+(7, 4, '2023-07-10', 80.00, 'A',  87.00),
+(8, 2, '2022-07-10', 93.00, 'O',  96.00);
+
+-- Exams
+INSERT INTO exams (course_id, exam_type, exam_date, max_marks) VALUES
+(1, 'Internal',  '2023-09-15', 50),
+(1, 'Midterm',   '2023-10-20', 100),
+(1, 'Final',     '2023-12-10', 100),
+(2, 'Internal',  '2023-09-18', 50),
+(2, 'Final',     '2023-12-12', 100),
+(6, 'Midterm',   '2023-10-22', 100),
+(6, 'Final',     '2023-12-15', 100);
+
+-- Exam Results
+INSERT INTO exam_results (exam_id, student_id, marks_scored) VALUES
+(1, 1, 44),  -- Ravi, CS101 Internal
+(2, 1, 82),  -- Ravi, CS101 Midterm
+(3, 1, 88),  -- Ravi, CS101 Final
+(1, 2, 48),  -- Priya, CS101 Internal
+(2, 2, 90),  -- Priya, CS101 Midterm
+(3, 2, 95),  -- Priya, CS101 Final
+(4, 1, 40),  -- Ravi, CS201 Internal
+(5, 1, 75),  -- Ravi, CS201 Final
+(6, 1, 88),  -- Ravi, MA101 Midterm
+(7, 1, 91);  -- Ravi, MA101 Final
+
+
+-- ─────────────────────────────────────────
+--  STEP 4: CRUD OPERATIONS
+-- ─────────────────────────────────────────
+
+-- ══ CREATE (INSERT) ══════════════════════
+
+-- Add a new student
+INSERT INTO students (first_name, last_name, email, phone, dob, gender, dept_id, year_of_study)
+VALUES ('Rahul', 'Joshi', 'rahul.j@student.edu', '9222200009', '2004-02-18', 'Male', 1, 1);
+
+-- Add a new course
+INSERT INTO courses (course_code, course_name, credits, dept_id, professor_id, semester)
+VALUES ('CS501', 'Cloud Computing', 3, 1, 2, 9);
+
+-- Enroll a student into a course
+INSERT INTO enrollments (student_id, course_id, enroll_date)
+VALUES (9, 1, CURDATE());   -- student_id=9 is Rahul
+
+-- Add exam result
+INSERT INTO exam_results (exam_id, student_id, marks_scored)
+VALUES (1, 9, 38);
+
+
+-- ══ READ (SELECT) ════════════════════════
+
+-- 1. All students with their department name
+SELECT
+    s.student_id,
+    CONCAT(s.first_name, ' ', s.last_name) AS student_name,
+    s.year_of_study,
+    d.dept_name,
+    s.status
+FROM students s
+JOIN departments d ON s.dept_id = d.dept_id
+ORDER BY d.dept_name, s.year_of_study;
+
+-- 2. All courses with professor and department
+SELECT
+    c.course_code,
+    c.course_name,
+    c.credits,
+    c.semester,
+    CONCAT(p.first_name, ' ', p.last_name) AS professor,
+    d.dept_name
+FROM courses c
+JOIN professors  p ON c.professor_id = p.professor_id
+JOIN departments d ON c.dept_id      = d.dept_id
+ORDER BY c.semester;
+
+-- 3. Student report card (all enrolled courses + grades)
+SELECT
+    CONCAT(s.first_name, ' ', s.last_name) AS student,
+    c.course_code,
+    c.course_name,
+    e.grade,
+    e.grade_letter,
+    e.attendance_pct
+FROM enrollments e
+JOIN students s ON e.student_id = s.student_id
+JOIN courses  c ON e.course_id  = c.course_id
+WHERE s.student_id = 1   -- Change student_id to see any student's report
+ORDER BY c.semester;
+
+-- 4. Students who FAILED any course
+SELECT
+    CONCAT(s.first_name, ' ', s.last_name) AS student,
+    c.course_name,
+    e.grade,
+    e.grade_letter
+FROM enrollments e
+JOIN students s ON e.student_id = s.student_id
+JOIN courses  c ON e.course_id  = c.course_id
+WHERE e.grade_letter = 'F';
+
+-- 5. Top 3 students by average grade
+SELECT
+    CONCAT(s.first_name, ' ', s.last_name) AS student,
+    d.dept_name,
+    ROUND(AVG(e.grade), 2) AS avg_grade
+FROM enrollments e
+JOIN students    s ON e.student_id = s.student_id
+JOIN departments d ON s.dept_id    = d.dept_id
+GROUP BY s.student_id
+ORDER BY avg_grade DESC
+LIMIT 3;
+
+-- 6. Department-wise student count
+SELECT
+    d.dept_name,
+    COUNT(s.student_id) AS total_students
+FROM departments d
+LEFT JOIN students s ON d.dept_id = s.dept_id
+GROUP BY d.dept_name
+ORDER BY total_students DESC;
+
+-- 7. Students with low attendance (below 75%)
+SELECT
+    CONCAT(s.first_name, ' ', s.last_name) AS student,
+    c.course_name,
+    e.attendance_pct
+FROM enrollments e
+JOIN students s ON e.student_id = s.student_id
+JOIN courses  c ON e.course_id  = c.course_id
+WHERE e.attendance_pct < 75.00
+ORDER BY e.attendance_pct;
+
+-- 8. Exam-wise results for a course
+SELECT
+    ex.exam_type,
+    ex.exam_date,
+    ex.max_marks,
+    CONCAT(s.first_name, ' ', s.last_name) AS student,
+    er.marks_scored,
+    ROUND((er.marks_scored / ex.max_marks) * 100, 1) AS percentage
+FROM exam_results er
+JOIN exams   ex ON er.exam_id    = ex.exam_id
+JOIN students s ON er.student_id = s.student_id
+WHERE ex.course_id = 1
+ORDER BY ex.exam_type, student;
+
+-- 9. Professor workload (how many courses each teaches)
+SELECT
+    CONCAT(p.first_name, ' ', p.last_name) AS professor,
+    d.dept_name,
+    COUNT(c.course_id) AS courses_assigned
+FROM professors p
+JOIN departments d ON p.dept_id      = d.dept_id
+LEFT JOIN courses c ON p.professor_id = c.professor_id
+GROUP BY p.professor_id
+ORDER BY courses_assigned DESC;
+
+
+-- ══ UPDATE ═══════════════════════════════
+
+-- Update a student's grade after re-evaluation
+UPDATE enrollments
+SET grade = 85.00, grade_letter = 'A'
+WHERE student_id = 4 AND course_id = 1;
+
+-- Update student year of study (promotion)
+UPDATE students
+SET year_of_study = year_of_study + 1
+WHERE status = 'active' AND year_of_study < 4;
+
+-- Mark a student as graduated
+UPDATE students
+SET status = 'graduated'
+WHERE student_id = 5;
+
+-- Update professor salary
+UPDATE professors
+SET salary = salary * 1.10    -- 10% hike
+WHERE qualification LIKE 'PhD%';
+
+-- Update HOD of a department
+UPDATE departments
+SET hod_name = 'Dr. Meera Pillai'
+WHERE dept_name = 'Computer Science';
+
+-- Update attendance for a student in a course
+UPDATE enrollments
+SET attendance_pct = 78.50
+WHERE student_id = 4 AND course_id = 6;
+
+
+-- ══ DELETE ═══════════════════════════════
+
+-- Remove a student (CASCADE removes their enrollments & exam_results)
+DELETE FROM students WHERE student_id = 9;
+
+-- Remove a course enrollment (student drops a course)
+DELETE FROM enrollments WHERE student_id = 4 AND course_id = 6;
+
+-- Delete a course (only if no active enrollments)
+DELETE FROM courses
+WHERE course_id = 9
+  AND course_id NOT IN (SELECT DISTINCT course_id FROM enrollments);
+
+-- Remove exam results for a cancelled exam
+DELETE FROM exam_results WHERE exam_id = 7;
+
+
+-- ─────────────────────────────────────────
+--  STEP 5: ADVANCED USEFUL QUERIES
+-- ─────────────────────────────────────────
+
+-- Overall GPA-style summary per student
+SELECT
+    CONCAT(s.first_name, ' ', s.last_name)            AS student,
+    SUM(c.credits)                                     AS total_credits,
+    ROUND(AVG(e.grade), 2)                             AS avg_marks,
+    SUM(CASE WHEN e.grade_letter = 'O'  THEN c.credits * 10
+             WHEN e.grade_letter = 'A+' THEN c.credits * 9
+             WHEN e.grade_letter = 'A'  THEN c.credits * 8
+             WHEN e.grade_letter = 'B+' THEN c.credits * 7
+             WHEN e.grade_letter = 'B'  THEN c.credits * 6
+             WHEN e.grade_letter = 'C'  THEN c.credits * 5
+             ELSE                             c.credits * 0
+        END) / NULLIF(SUM(c.credits), 0)              AS cgpa
+FROM enrollments e
+JOIN students s ON e.student_id = s.student_id
+JOIN courses  c ON e.course_id  = c.course_id
+GROUP BY s.student_id
+ORDER BY cgpa DESC;
+
+-- Find students enrolled in ALL CS department courses
+SELECT
+    CONCAT(s.first_name, ' ', s.last_name) AS student,
+    COUNT(e.course_id) AS cs_courses_enrolled
+FROM students s
+JOIN enrollments e ON s.student_id = e.student_id
+JOIN courses     c ON e.course_id  = c.course_id
+WHERE c.dept_id = 1
+GROUP BY s.student_id
+ORDER BY cs_courses_enrolled DESC;
+
+select * from departments;
+
+
+
+
+
+
+-- ============================================================
+--   RETRIEVE ENTIRE UNIVERSITY DATABASE
+--   All Tables | All Records | All Joins | All Views
+-- ============================================================
+
+USE university_db;
+
+
+-- ─────────────────────────────────────────
+-- 1. DEPARTMENTS TABLE  (All Records)
+-- ─────────────────────────────────────────
+SELECT '===== DEPARTMENTS =====' AS '';
+
+SELECT
+    dept_id,
+    dept_name,
+    hod_name,
+    building,
+    established
+FROM departments
+ORDER BY dept_id;
+
+
+-- ─────────────────────────────────────────
+-- 2. PROFESSORS TABLE  (All Records)
+-- ─────────────────────────────────────────
+SELECT '===== PROFESSORS =====' AS '';
+
+SELECT
+    professor_id,
+    CONCAT(first_name, ' ', last_name) AS professor_name,
+    email,
+    phone,
+    qualification,
+    dept_id,
+    salary
+FROM professors
+ORDER BY professor_id;
+
+-- Professors WITH Department Name (JOIN)
+SELECT '===== PROFESSORS WITH DEPARTMENT =====' AS '';
+
+SELECT
+    p.professor_id,
+    CONCAT(p.first_name, ' ', p.last_name) AS professor_name,
+    p.email,
+    p.qualification,
+    p.salary,
+    d.dept_name,
+    d.building
+FROM professors p
+JOIN departments d ON p.dept_id = d.dept_id
+ORDER BY p.professor_id;
+
+
+-- ─────────────────────────────────────────
+-- 3. STUDENTS TABLE  (All Records)
+-- ─────────────────────────────────────────
+SELECT '===== STUDENTS =====' AS '';
+
+SELECT
+    student_id,
+    CONCAT(first_name, ' ', last_name) AS student_name,
+    email,
+    phone,
+    dob,
+    gender,
+    dept_id,
+    year_of_study,
+    admission_date,
+    status
+FROM students
+ORDER BY student_id;
+
+-- Students WITH Department Name (JOIN)
+SELECT '===== STUDENTS WITH DEPARTMENT =====' AS '';
+
+SELECT
+    s.student_id,
+    CONCAT(s.first_name, ' ', s.last_name) AS student_name,
+    s.email,
+    s.phone,
+    s.dob,
+    s.gender,
+    s.year_of_study,
+    s.admission_date,
+    s.status,
+    d.dept_name
+FROM students s
+JOIN departments d ON s.dept_id = d.dept_id
+ORDER BY s.student_id;
+
+
+-- ─────────────────────────────────────────
+-- 4. COURSES TABLE  (All Records)
+-- ─────────────────────────────────────────
+SELECT '===== COURSES =====' AS '';
+
+SELECT
+    course_id,
+    course_code,
+    course_name,
+    credits,
+    dept_id,
+    professor_id,
+    semester
+FROM courses
+ORDER BY semester, course_id;
+
+-- Courses WITH Professor & Department (JOIN)
+SELECT '===== COURSES WITH PROFESSOR & DEPARTMENT =====' AS '';
+
+SELECT
+    c.course_id,
+    c.course_code,
+    c.course_name,
+    c.credits,
+    c.semester,
+    d.dept_name,
+    CONCAT(p.first_name, ' ', p.last_name) AS professor_name,
+    p.qualification
+FROM courses c
+JOIN departments d ON c.dept_id      = d.dept_id
+JOIN professors  p ON c.professor_id = p.professor_id
+ORDER BY c.semester, c.course_id;
+
+
+-- ─────────────────────────────────────────
+-- 5. ENROLLMENTS TABLE  (All Records)
+-- ─────────────────────────────────────────
+SELECT '===== ENROLLMENTS =====' AS '';
+
+SELECT
+    enrollment_id,
+    student_id,
+    course_id,
+    enroll_date,
+    grade,
+    grade_letter,
+    attendance_pct
+FROM enrollments
+ORDER BY enrollment_id;
+
+-- Enrollments WITH Student Name, Course Name (FULL JOIN)
+SELECT '===== ENROLLMENTS – FULL DETAIL =====' AS '';
+
+SELECT
+    e.enrollment_id,
+    CONCAT(s.first_name, ' ', s.last_name) AS student_name,
+    s.year_of_study,
+    d.dept_name,
+    c.course_code,
+    c.course_name,
+    c.credits,
+    e.enroll_date,
+    e.grade,
+    e.grade_letter,
+    e.attendance_pct,
+    CONCAT(p.first_name, ' ', p.last_name)  AS professor_name
+FROM enrollments e
+JOIN students    s ON e.student_id   = s.student_id
+JOIN courses     c ON e.course_id    = c.course_id
+JOIN departments d ON s.dept_id      = d.dept_id
+JOIN professors  p ON c.professor_id = p.professor_id
+ORDER BY e.enrollment_id;
+
+
+-- ─────────────────────────────────────────
+-- 6. EXAMS TABLE  (All Records)
+-- ─────────────────────────────────────────
+SELECT '===== EXAMS =====' AS '';
+
+SELECT
+    exam_id,
+    course_id,
+    exam_type,
+    exam_date,
+    max_marks
+FROM exams
+ORDER BY exam_id;
+
+-- Exams WITH Course & Department (JOIN)
+SELECT '===== EXAMS WITH COURSE DETAIL =====' AS '';
+
+SELECT
+    ex.exam_id,
+    c.course_code,
+    c.course_name,
+    d.dept_name,
+    ex.exam_type,
+    ex.exam_date,
+    ex.max_marks
+FROM exams ex
+JOIN courses     c ON ex.course_id = c.course_id
+JOIN departments d ON c.dept_id    = d.dept_id
+ORDER BY ex.exam_date;
+
+
+-- ─────────────────────────────────────────
+-- 7. EXAM RESULTS TABLE  (All Records)
+-- ─────────────────────────────────────────
+SELECT '===== EXAM RESULTS =====' AS '';
+
+SELECT
+    result_id,
+    exam_id,
+    student_id,
+    marks_scored
+FROM exam_results
+ORDER BY result_id;
+
+-- Exam Results FULL DETAIL (All Joins)
+SELECT '===== EXAM RESULTS – FULL DETAIL =====' AS '';
+
+SELECT
+    er.result_id,
+    CONCAT(s.first_name, ' ', s.last_name) AS student_name,
+    c.course_code,
+    c.course_name,
+    ex.exam_type,
+    ex.exam_date,
+    ex.max_marks,
+    er.marks_scored,
+    ROUND((er.marks_scored / ex.max_marks) * 100, 1) AS percentage,
+    CASE
+        WHEN (er.marks_scored / ex.max_marks) * 100 >= 90 THEN 'Outstanding'
+        WHEN (er.marks_scored / ex.max_marks) * 100 >= 80 THEN 'Excellent'
+        WHEN (er.marks_scored / ex.max_marks) * 100 >= 70 THEN 'Good'
+        WHEN (er.marks_scored / ex.max_marks) * 100 >= 60 THEN 'Average'
+        WHEN (er.marks_scored / ex.max_marks) * 100 >= 50 THEN 'Pass'
+        ELSE 'Fail'
+    END AS performance
+FROM exam_results er
+JOIN exams    ex ON er.exam_id    = ex.exam_id
+JOIN students  s ON er.student_id = s.student_id
+JOIN courses   c ON ex.course_id  = c.course_id
+ORDER BY er.result_id;
+
+
+-- ─────────────────────────────────────────
+-- 8. COMPLETE UNIVERSITY MASTER VIEW
+--    (Every Student + Course + Grade + Exam)
+-- ─────────────────────────────────────────
+SELECT '===== UNIVERSITY MASTER REPORT =====' AS '';
+
+SELECT
+    s.student_id,
+    CONCAT(s.first_name, ' ', s.last_name)  AS student_name,
+    s.gender,
+    s.year_of_study,
+    s.status                                 AS student_status,
+    d.dept_name,
+    c.course_code,
+    c.course_name,
+    c.credits,
+    c.semester,
+    CONCAT(p.first_name, ' ', p.last_name)  AS professor,
+    e.enroll_date,
+    e.grade                                  AS total_grade,
+    e.grade_letter,
+    e.attendance_pct
+FROM students    s
+JOIN departments d  ON s.dept_id      = d.dept_id
+JOIN enrollments e  ON s.student_id   = e.student_id
+JOIN courses     c  ON e.course_id    = c.course_id
+JOIN professors  p  ON c.professor_id = p.professor_id
+ORDER BY s.student_id, c.semester;
+
+
+-- ─────────────────────────────────────────
+-- 9. SUMMARY STATISTICS (Whole Database)
+-- ─────────────────────────────────────────
+SELECT '===== DATABASE SUMMARY =====' AS '';
+
+SELECT 'Total Departments' AS metric, COUNT(*) AS total FROM departments
+UNION ALL
+SELECT 'Total Professors',            COUNT(*) FROM professors
+UNION ALL
+SELECT 'Total Students',              COUNT(*) FROM students
+UNION ALL
+SELECT 'Total Courses',               COUNT(*) FROM courses
+UNION ALL
+SELECT 'Total Enrollments',           COUNT(*) FROM enrollments
+UNION ALL
+SELECT 'Total Exams',                 COUNT(*) FROM exams
+UNION ALL
+SELECT 'Total Exam Results',          COUNT(*) FROM exam_results;
+
+
+-- ─────────────────────────────────────────
+-- 10. DEPARTMENT-WISE FULL SUMMARY
+-- ─────────────────────────────────────────
+SELECT '===== DEPARTMENT-WISE SUMMARY =====' AS '';
+
+SELECT
+    d.dept_name,
+    d.hod_name,
+    d.building,
+    COUNT(DISTINCT s.student_id)   AS total_students,
+    COUNT(DISTINCT p.professor_id) AS total_professors,
+    COUNT(DISTINCT c.course_id)    AS total_courses
+FROM departments d
+LEFT JOIN students   s ON d.dept_id = s.dept_id
+LEFT JOIN professors p ON d.dept_id = p.dept_id
+LEFT JOIN courses    c ON d.dept_id = c.dept_id
+GROUP BY d.dept_id
+ORDER BY total_students DESC;
+
+
+-- ─────────────────────────────────────────
+-- 11. EACH STUDENT'S FULL ACADEMIC RECORD
+-- ─────────────────────────────────────────
+SELECT '===== STUDENT ACADEMIC RECORDS =====' AS '';
+
+SELECT
+    CONCAT(s.first_name, ' ', s.last_name)  AS student_name,
+    d.dept_name,
+    s.year_of_study,
+    COUNT(e.course_id)                       AS courses_enrolled,
+    SUM(c.credits)                           AS total_credits,
+    ROUND(AVG(e.grade), 2)                   AS avg_grade,
+    MAX(e.grade)                             AS highest_grade,
+    MIN(e.grade)                             AS lowest_grade,
+    ROUND(AVG(e.attendance_pct), 2)          AS avg_attendance,
+    SUM(CASE WHEN e.grade_letter = 'F' THEN 1 ELSE 0 END) AS failed_courses,
+    -- CGPA Calculation
+    ROUND(
+        SUM(
+            CASE e.grade_letter
+                WHEN 'O'  THEN c.credits * 10
+                WHEN 'A+' THEN c.credits * 9
+                WHEN 'A'  THEN c.credits * 8
+                WHEN 'B+' THEN c.credits * 7
+                WHEN 'B'  THEN c.credits * 6
+                WHEN 'C'  THEN c.credits * 5
+                ELSE           c.credits * 0
+            END
+        ) / NULLIF(SUM(c.credits), 0)
+    , 2) AS cgpa
+FROM students    s
+JOIN departments d ON s.dept_id    = d.dept_id
+JOIN enrollments e ON s.student_id = e.student_id
+JOIN courses     c ON e.course_id  = c.course_id
+GROUP BY s.student_id
+ORDER BY cgpa DESC;
